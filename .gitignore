@@ -23,3 +23,14 @@ erl_crash.dump
 challenge_ex-*.tar
 
 /priv/plts/
+
+# Node / npm
+node_modules/
+clients/*/node_modules/
+clients/node_modules/
+
+# Rust build artifacts
+clients/wasm/target/
+
+# Vitest cache
+.vite/
