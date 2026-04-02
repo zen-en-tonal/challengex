@@ -1,0 +1,19 @@
+{
+  "name": "@challengex/shared",
+  "version": "0.1.0",
+  "description": "Shared Challengex protocol helpers: challenge parsing, solution-set encoding, big-endian codecs",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.6.0"
+  }
+}

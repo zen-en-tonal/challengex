@@ -1,0 +1,8 @@
+{
+  "name": "challengex-clients",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "js"
+  ]
+}

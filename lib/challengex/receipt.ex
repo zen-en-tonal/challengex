@@ -123,6 +123,7 @@ defmodule Challengex.Receipt do
 
   defp split(binary) when byte_size(binary) == @total_size do
     <<body::binary-size(33), mac::binary-size(16)>> = binary
+
     case decode_body(body) do
       {:ok, receipt} -> {:ok, receipt, mac}
       {:error, _} -> {:error, :invalid_receipt}
@@ -131,7 +132,9 @@ defmodule Challengex.Receipt do
 
   defp split(_), do: {:error, :invalid_receipt}
 
-  defp decode_body(<<version::8, difficulty::32, k::32, issued_at::64, expires_at::64, token_nonce::64>>) do
+  defp decode_body(
+         <<version::8, difficulty::32, k::32, issued_at::64, expires_at::64, token_nonce::64>>
+       ) do
     {:ok,
      %__MODULE__{
        version: version,
