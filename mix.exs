@@ -23,6 +23,8 @@ defmodule Challengex.MixProject do
   defp deps do
     [
       {:plug, "~> 1.0"},
+      {:phoenix_html, "~> 4.2"},
+      {:phoenix_live_view, "~> 1.0"},
       # for development and testing
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]

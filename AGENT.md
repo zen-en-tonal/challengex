@@ -380,16 +380,18 @@ verify(challenge_b64, solution_b64, secrets):
 
 ## Elixir Modules
 
-| Module                   | Responsibility                                                    |
-| ------------------------ | ----------------------------------------------------------------- |
-| `Challengex`             | Public API: `issue_challenge/2`, `verify/3`, `issue_receipt/4`, `verify_receipt/2` |
-| `Challengex.Difficulty`  | Behaviour for request-aware difficulty resolution                    |
-| `Challengex.Plug`        | `Plug` behaviour — receipt check → PoW verify → challenge issue   |
-| `Challengex.Receipt`     | Struct, sign, encode, verify for PoW receipts                     |
-| `Challengex.Verifier`    | Full PoW verification pipeline                                    |
-| `Challengex.Challenge`   | Struct, MAC computation, Base64 encode/decode                     |
-| `Challengex.Puzzle`      | Struct, big-endian binary encode/decode                           |
-| `Challengex.SolutionSet` | Struct, binary encode/decode                                      |
+| Module                        | Responsibility                                                    |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `Challengex`                  | Public API: `issue_challenge/2`, `verify/3`, `issue_receipt/4`, `verify_receipt/2` |
+| `Challengex.Difficulty`       | Behaviour for request-aware difficulty resolution                 |
+| `Challengex.Plug`             | `Plug` behaviour — receipt check → PoW verify → challenge issue   |
+| `Challengex.ChallengePagePlug`| `Plug` behaviour — same flow as `Challengex.Plug` but renders an HTML interstitial page with injected browser solver on challenge |
+| `Challengex.ChallengePageHTML`| Default Phoenix.Component HEEx renderer for the challenge page   |
+| `Challengex.Receipt`          | Struct, sign, encode, verify for PoW receipts                     |
+| `Challengex.Verifier`         | Full PoW verification pipeline                                    |
+| `Challengex.Challenge`        | Struct, MAC computation, Base64 encode/decode                     |
+| `Challengex.Puzzle`           | Struct, big-endian binary encode/decode                           |
+| `Challengex.SolutionSet`      | Struct, binary encode/decode                                      |
 
 ---
 
