@@ -1,34 +1,6 @@
 defmodule Challengex do
-  @moduledoc """
-  Challengex — a stateless Proof-of-Work gate for Elixir Plug pipelines.
-
-  ## Usage
-
-  Add the plug to your pipeline:
-
-      plug Challengex.Plug, secret: "my_hmac_secret", difficulty: 20, k: 1, ttl: 60
-
-      plug Challengex.Plug, secret: "my_hmac_secret", difficulty: MyApp.PowDifficulty
-
-  ### Flow
-
-  1. Request with a valid `x-challengex-receipt` header → passes through immediately.
-     `conn.assigns.pow_receipt` is set to a `%Challengex.Receipt{}` struct.
-
-  2. Request with valid `x-challenge` + `x-solution` headers → PoW verified, receipt
-     minted and returned in `x-challengex-receipt` response header. Passes through.
-
-  3. Otherwise → `HTTP 401` with a fresh `x-challenge` header.
-
-  ## Receipt
-
-  The receipt is a signed, time-bound PoW attestation. It carries proof metadata only.
-  Application code reads `conn.assigns.pow_receipt` and decides what to do with it.
-
-  ## Public API
-
-  This module exposes convenience functions for testing or custom integrations.
-  """
+  @external_resource Path.expand("../README.md", __DIR__)
+  @moduledoc File.read!(Path.expand("../README.md", __DIR__))
 
   alias Challengex.{Challenge, Receipt, Verifier}
 
