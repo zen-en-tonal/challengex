@@ -56,6 +56,22 @@ defmodule Challengex.ReceiptTest do
     assert {:error, :invalid_receipt} = Receipt.verify_base64(Base.encode64("short"), [@secret])
   end
 
+  test "extend_expires/2 increases expires_at by given seconds" do
+    receipt = Receipt.issue(10, 1, ttl: 60)
+    extended = Receipt.extend_expires(receipt, 120)
+    assert extended.expires_at == receipt.expires_at + 120
+    b64 = Receipt.encode_base64(extended, @secret)
+    assert {:ok, _} = Receipt.verify_base64(b64, [@secret])
+  end
+
+  test "disable/1 makes receipt fail verification" do
+    receipt = Receipt.issue(10, 1)
+    disabled = Receipt.disable(receipt)
+    assert disabled.expires_at == 0
+    b64 = Receipt.encode_base64(disabled, @secret)
+    assert {:error, :expired} = Receipt.verify_base64(b64, [@secret])
+  end
+
   test "two issues produce different token_nonces" do
     r1 = Receipt.issue(10, 1)
     r2 = Receipt.issue(10, 1)

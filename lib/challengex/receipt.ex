@@ -67,6 +67,26 @@ defmodule Challengex.Receipt do
     }
   end
 
+  @doc """
+  Returns a new receipt with `expires_at` extended by `extra_seconds`.
+
+  The returned receipt must be re-signed with `encode_base64/2`.
+  """
+  @spec extend_expires(t(), extra_seconds :: non_neg_integer()) :: t()
+  def extend_expires(%__MODULE__{} = receipt, extra_seconds) when extra_seconds >= 0 do
+    %{receipt | expires_at: receipt.expires_at + extra_seconds}
+  end
+
+  @doc """
+  Returns a new receipt that will always fail expiry checks.
+
+  Sets `expires_at` to `0`, causing `verify_base64/2` to return
+  `{:error, :expired}`. The returned receipt must be re-signed with
+  `encode_base64/2`.
+  """
+  @spec disable(t()) :: t()
+  def disable(%__MODULE__{} = receipt), do: %{receipt | expires_at: 0}
+
   @doc "Encodes the receipt and its MAC to a 48-byte binary."
   @spec encode(t(), secret :: binary()) :: binary()
   def encode(receipt, secret) do
