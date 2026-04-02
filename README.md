@@ -11,6 +11,7 @@ It issues signed, time-bound challenges, verifies submitted solutions, and mints
 - receipt delivery via header and cookie
 - key rotation with multiple verification secrets
 - request-aware difficulty via `Plug.Conn`
+- optional browser challenge page with automatic solver-script injection
 
 ## Installation
 
@@ -44,6 +45,77 @@ plug Challengex.Plug,
   ttl: 60,
   receipt_ttl: 300
 ```
+
+## Browser challenge page
+
+For browser-facing HTML routes, Challengex also ships
+`Challengex.ChallengePagePlug`.
+
+It uses the same receipt/challenge verification flow as `Challengex.Plug`, but
+when a request needs proof-of-work it returns an interstitial HTML page instead
+of an empty `401`. Your application can fully own that page's markup and
+styling; Challengex injects the browser solver script automatically, retries the
+request with `x-challenge` and `x-solution`, stores the minted receipt cookie,
+and reloads the original page automatically.
+
+```elixir
+plug Challengex.ChallengePagePlug,
+  secret: "my_hmac_secret",
+  difficulty: 20,
+  k: 1,
+  ttl: 60,
+  receipt_ttl: 300
+```
+
+This plug is best suited to HTML `GET` page loads. For APIs, XHR clients, or
+custom browser integrations, keep using `Challengex.Plug`.
+
+By default it renders a built-in HEEx page, but you can replace the page
+entirely with your own renderer:
+
+```elixir
+defmodule MyAppWeb.PowChallengeHTML do
+  use Phoenix.Component
+
+  def page(assigns) do
+    ~H"""
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>One moment...</title>
+      </head>
+      <body>
+        <main class="mx-auto max-w-xl py-24">
+          <h1>Checking your browser before continuing</h1>
+          <p data-challengex-status>Preparing verification…</p>
+          <p data-challengex-detail>Please wait a moment.</p>
+          <button data-challengex-retry hidden>Retry</button>
+        </main>
+      </body>
+    </html>
+    """
+  end
+end
+
+plug Challengex.ChallengePagePlug,
+  secret: "my_hmac_secret",
+  renderer: {MyAppWeb.PowChallengeHTML, :page}
+```
+
+The custom renderer receives assigns including:
+
+- `@conn`
+- `@challenge_b64`
+- `@title`, `@heading`, `@message`, `@styles`, and `@default_styles`
+
+The solver script is injected automatically before `</body>` when present.
+Optional status hooks recognized by the script:
+
+- `data-challengex-status`
+- `data-challengex-detail`
+- `data-challengex-retry`
 
 ## Dynamic difficulty
 
@@ -89,6 +161,16 @@ Challengex does not interpret receipts as authorization. Downstream plugs or app
 | `:cookie_same_site` | binary | `"Lax"` | Sets the cookie `SameSite` attribute |
 
 Exactly one of `:secret` or `:secrets` is required.
+
+`Challengex.ChallengePagePlug` accepts the same options plus:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `:renderer` | `fun((assigns) -> rendered)` \| `{module, function}` | `{Challengex.ChallengePageHTML, :challenge_page}` | Custom page renderer; solver script is injected automatically |
+| `:title` | binary | `"Verifying your browser"` | `<title>` for the default renderer |
+| `:heading` | binary | `"Checking your browser before accessing this page."` | Main heading for the default renderer |
+| `:message` | binary | `"This page is protected by a proof-of-work challenge. Your browser will continue automatically."` | Supporting body text for the default renderer |
+| `:styles` | binary | `""` | Extra CSS for the default renderer |
 
 ## Public API
 
