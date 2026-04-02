@@ -4,12 +4,14 @@ defmodule Challengex.Plug do
 
   ## Flow
 
-  1. If a valid `x-challengex-receipt` header is present → pass through immediately.
+  1. If a valid receipt is found (header or cookie) → pass through immediately.
      The decoded receipt is assigned to `conn.assigns.pow_receipt`.
   2. If `x-challenge` + `x-solution` headers are present and valid → mint a receipt,
-     set it in the `x-challengex-receipt` response header, and pass through.
-     The newly issued receipt is also assigned to `conn.assigns.pow_receipt`.
+     write it to both the `x-challengex-receipt` response header and a cookie, and
+     pass through. `conn.assigns.pow_receipt` is also set.
   3. Otherwise → respond `HTTP 401` with a fresh `x-challenge` header.
+
+  Receipt lookup order: `x-challengex-receipt` request header → cookie.
 
   ## Options
 
@@ -19,6 +21,10 @@ defmodule Challengex.Plug do
     * `:k` — Number of valid solutions required (default: `1`).
     * `:ttl` — Challenge lifetime in seconds (default: `60`).
     * `:receipt_ttl` — Receipt lifetime in seconds (default: `300`).
+    * `:cookie_name` — Cookie name for the receipt (default: `"pow_receipt"`).
+    * `:cookie_secure` — Set the `Secure` flag on the cookie (default: `false`).
+    * `:cookie_http_only` — Set the `HttpOnly` flag on the cookie (default: `true`).
+    * `:cookie_same_site` — `SameSite` attribute: `"Lax"`, `"Strict"`, or `"None"` (default: `"Lax"`).
 
   ## `conn.assigns.pow_receipt`
 
@@ -34,7 +40,15 @@ defmodule Challengex.Plug do
 
   ## Example
 
-      plug Challengex.Plug, secret: "my_secret", difficulty: 20, k: 2, ttl: 60
+      plug Challengex.Plug,
+        secret: "my_secret",
+        difficulty: 20,
+        k: 2,
+        ttl: 60,
+        receipt_ttl: 300,
+        cookie_name: "pow_receipt",
+        cookie_secure: true,
+        cookie_same_site: "Strict"
 
       # Key rotation
       plug Challengex.Plug, secrets: ["current", "previous"], receipt_ttl: 120
@@ -69,19 +83,24 @@ defmodule Challengex.Plug do
       difficulty: Keyword.get(opts, :difficulty, 20),
       k: Keyword.get(opts, :k, 1),
       ttl: Keyword.get(opts, :ttl, 60),
-      receipt_ttl: Keyword.get(opts, :receipt_ttl, 300)
+      receipt_ttl: Keyword.get(opts, :receipt_ttl, 300),
+      cookie_name: Keyword.get(opts, :cookie_name, "pow_receipt"),
+      cookie_secure: Keyword.get(opts, :cookie_secure, false),
+      cookie_http_only: Keyword.get(opts, :cookie_http_only, true),
+      cookie_same_site: Keyword.get(opts, :cookie_same_site, "Lax")
     }
   end
 
   @impl Plug
   def call(conn, config) do
-    receipt_header = get_header(conn, "x-challengex-receipt")
+    conn = Plug.Conn.fetch_cookies(conn)
+    receipt_b64 = get_receipt_token(conn, config)
     challenge_header = get_header(conn, "x-challenge")
     solution_header = get_header(conn, "x-solution")
 
     cond do
-      receipt_header ->
-        verify_receipt(conn, receipt_header, config)
+      receipt_b64 ->
+        verify_receipt(conn, receipt_b64, config)
 
       challenge_header && solution_header ->
         verify_pow(conn, challenge_header, solution_header, config)
@@ -92,6 +111,10 @@ defmodule Challengex.Plug do
   end
 
   # ── private ──────────────────────────────────────────────────────────────────
+
+  defp get_receipt_token(conn, config) do
+    get_header(conn, "x-challengex-receipt") || conn.cookies[config.cookie_name]
+  end
 
   defp verify_receipt(conn, receipt_b64, config) do
     case Receipt.verify_base64(receipt_b64, config.secrets) do
@@ -111,11 +134,21 @@ defmodule Challengex.Plug do
 
         conn
         |> Plug.Conn.put_resp_header("x-challengex-receipt", receipt_b64)
+        |> put_receipt_cookie(receipt_b64, config)
         |> Plug.Conn.assign(:pow_receipt, receipt)
 
       {:error, _} ->
         issue_challenge(conn, config)
     end
+  end
+
+  defp put_receipt_cookie(conn, receipt_b64, config) do
+    Plug.Conn.put_resp_cookie(conn, config.cookie_name, receipt_b64,
+      max_age: config.receipt_ttl,
+      secure: config.cookie_secure,
+      http_only: config.cookie_http_only,
+      same_site: config.cookie_same_site
+    )
   end
 
   defp issue_challenge(conn, config) do

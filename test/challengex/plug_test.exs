@@ -174,4 +174,94 @@ defmodule Challengex.PlugTest do
     opts = Challengex.Plug.init(secret: "s", receipt_ttl: 120)
     assert opts.receipt_ttl == 120
   end
+
+  test "init/1 stores cookie options with defaults" do
+    opts = Challengex.Plug.init(secret: "s")
+    assert opts.cookie_name == "pow_receipt"
+    assert opts.cookie_secure == false
+    assert opts.cookie_http_only == true
+    assert opts.cookie_same_site == "Lax"
+  end
+
+  test "init/1 accepts custom cookie options" do
+    opts = Challengex.Plug.init(
+      secret: "s",
+      cookie_name: "my_receipt",
+      cookie_secure: true,
+      cookie_same_site: "Strict"
+    )
+    assert opts.cookie_name == "my_receipt"
+    assert opts.cookie_secure == true
+    assert opts.cookie_same_site == "Strict"
+  end
+
+  # ── cookie flow ───────────────────────────────────────────────────────────────
+
+  test "valid challenge+solution → receipt is set in response cookie" do
+    conn = solve_and_call(@secret, @opts)
+    cookie = conn.resp_cookies["pow_receipt"]
+    assert cookie != nil
+    assert {:ok, _} = Receipt.verify_base64(cookie.value, [@secret])
+  end
+
+  test "valid challenge+solution → cookie has correct max_age" do
+    conn = solve_and_call(@secret, @opts)
+    assert conn.resp_cookies["pow_receipt"].max_age == 300
+  end
+
+  test "valid challenge+solution → cookie defaults: http_only=true, same_site=Lax" do
+    conn = solve_and_call(@secret, @opts)
+    cookie = conn.resp_cookies["pow_receipt"]
+    assert cookie.http_only == true
+    assert cookie.same_site == "Lax"
+  end
+
+  test "valid receipt in cookie → passes through" do
+    receipt = Receipt.issue(1, 1, ttl: 300)
+    receipt_b64 = Receipt.encode_base64(receipt, @secret)
+
+    conn =
+      conn(:get, "/")
+      |> Plug.Conn.put_req_header("cookie", "pow_receipt=#{receipt_b64}")
+      |> Challengex.Plug.call(@opts)
+
+    refute conn.halted
+    assert %Receipt{} = conn.assigns.pow_receipt
+  end
+
+  test "expired receipt in cookie → issues a fresh challenge" do
+    receipt = Receipt.issue(1, 1, ttl: -1)
+    receipt_b64 = Receipt.encode_base64(receipt, @secret)
+
+    conn =
+      conn(:get, "/")
+      |> Plug.Conn.put_req_header("cookie", "pow_receipt=#{receipt_b64}")
+      |> Challengex.Plug.call(@opts)
+
+    assert conn.status == 401
+  end
+
+  test "header receipt takes priority over cookie receipt" do
+    valid_receipt = Receipt.issue(1, 1, ttl: 300)
+    valid_b64 = Receipt.encode_base64(valid_receipt, @secret)
+
+    expired_receipt = Receipt.issue(1, 1, ttl: -1)
+    expired_b64 = Receipt.encode_base64(expired_receipt, @secret)
+
+    conn =
+      conn(:get, "/")
+      |> Plug.Conn.put_req_header("x-challengex-receipt", valid_b64)
+      |> Plug.Conn.put_req_header("cookie", "pow_receipt=#{expired_b64}")
+      |> Challengex.Plug.call(@opts)
+
+    refute conn.halted
+    assert %Receipt{} = conn.assigns.pow_receipt
+  end
+
+  test "custom cookie name is used" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, cookie_name: "my_pow")
+    conn = solve_and_call(@secret, opts)
+    assert conn.resp_cookies["my_pow"] != nil
+    assert conn.resp_cookies["pow_receipt"] == nil
+  end
 end
