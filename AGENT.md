@@ -8,6 +8,8 @@ It enforces a simple rule:
 
 > A request must demonstrate a bounded amount of computational work before it is accepted.
 
+After a client passes the PoW check, Challengex issues a signed **receipt token** — a minimal, policy-free attestation that the work was done. Applications decide what the receipt means for their access control. Challengex does **not** own application policy.
+
 This module is intentionally minimal and **does not perform authentication or authorization**. It is designed to be composed with other middleware (e.g. Capability Plug).
 
 ---
@@ -19,6 +21,7 @@ This module is intentionally minimal and **does not perform authentication or au
 * **Deterministic and reproducible**
 * **Low verification cost, high solving cost**
 * **Composable with other security layers**
+* **Policy-free** — Challengex attests work was done; applications decide what that means
 
 ---
 
@@ -28,6 +31,7 @@ This module is intentionally minimal and **does not perform authentication or au
 * Long-term access control
 * Bot detection beyond computational cost
 * Protection against GPU/ASIC optimization
+* Application-level policy (route binding, quotas, roles)
 
 ---
 
@@ -48,6 +52,10 @@ A self-contained object:
 ```
 Challenge = Puzzle || MAC
 ```
+
+### Receipt
+
+A signed, short-lived PoW attestation issued after a client passes verification. It is policy-free — it records that work was done, not what the client may do next.
 
 ---
 
@@ -109,6 +117,39 @@ Constraints:
 
 ---
 
+### Receipt
+
+Wire format: **49 bytes**
+
+```
+<<receipt_body::binary-33, mac::binary-16>>
+```
+
+#### Receipt body (33 bytes)
+
+```
+<<version::8, difficulty::32, k::32, issued_at::64, expires_at::64, token_nonce::64>>
+```
+
+| Field          | Type   | Description                                         |
+| -------------- | ------ | --------------------------------------------------- |
+| `version`      | uint8  | Protocol version. Currently always `1`.             |
+| `difficulty`   | uint32 | PoW difficulty that was satisfied                   |
+| `k`            | uint32 | Number of valid solutions that were found           |
+| `issued_at`    | uint64 | UNIX timestamp in seconds                           |
+| `expires_at`   | uint64 | UNIX timestamp in seconds                           |
+| `token_nonce`  | uint64 | Cryptographically random value (64 bits entropy)    |
+
+MAC is computed as:
+
+```
+mac = first_16_bytes(HMAC-SHA256(secret, receipt_body))
+```
+
+The receipt carries **no application policy** — no route, method, quota, or role claims. Application code reads the receipt struct from `conn.assigns.pow_receipt` and decides what it means.
+
+---
+
 ## Proof of Work
 
 A solution is valid if:
@@ -133,13 +174,13 @@ Expected work per solution ≈ 2^difficulty hash evaluations.
 
 ### 1. Challenge Request
 
-Client sends request without PoW headers.
+Client sends request without PoW or receipt headers.
 
 Server responds:
 
 ```
 HTTP 401 Unauthorized
-X-Challenge: <standard Base64-encoded challenge>
+x-challenge: <standard Base64-encoded challenge>
 ```
 
 ---
@@ -155,13 +196,13 @@ Client decodes the challenge, extracts the puzzle, then finds `k` distinct `uint
 Client resends the original request with both headers:
 
 ```
-X-Challenge: <base64>
-X-Solution:  <base64(solution_set)>
+x-challenge: <base64>
+x-solution:  <base64(solution_set)>
 ```
 
 ---
 
-### 4. Verification
+### 4. Verification and Receipt Issuance
 
 Server performs (in order, fail-fast):
 
@@ -171,8 +212,22 @@ Server performs (in order, fail-fast):
 4. Decode solution set from Base64
 5. PoW validation
 
-If all pass → request proceeds to the next plug.
-Otherwise → a fresh challenge is issued (HTTP 401 + new `X-Challenge`).
+If all pass → a signed **receipt** is minted, returned in the `x-challengex-receipt` response header, and assigned to `conn.assigns.pow_receipt`. The request proceeds.
+Otherwise → a fresh challenge is issued (HTTP 401 + new `x-challenge`).
+
+---
+
+### 5. Subsequent Requests (Receipt Flow)
+
+Client presents the receipt instead of re-solving PoW:
+
+```
+x-challengex-receipt: <base64(signed_receipt)>
+```
+
+Server verifies MAC and expiry. If valid → request proceeds immediately with `conn.assigns.pow_receipt` set. If invalid or expired → a fresh challenge is issued.
+
+The receipt is **checked before** challenge headers — if both are present, receipt takes priority.
 
 ---
 
@@ -201,6 +256,8 @@ verify(challenge_b64, solution_b64, secrets):
 
 ## Error Atoms
 
+### Challenge / PoW verification
+
 | Atom                     | Meaning                                              |
 | ------------------------ | ---------------------------------------------------- |
 | `:invalid_challenge`     | Challenge could not be Base64-decoded or parsed      |
@@ -208,6 +265,14 @@ verify(challenge_b64, solution_b64, secrets):
 | `:expired`               | `now > expires_at`                                   |
 | `:invalid_solution_set`  | Solution set could not be Base64-decoded or parsed   |
 | `:insufficient_solutions`| Fewer than `k` unique valid solutions were found     |
+
+### Receipt verification
+
+| Atom               | Meaning                                         |
+| ------------------ | ----------------------------------------------- |
+| `:invalid_receipt` | Receipt could not be Base64-decoded or parsed   |
+| `:bad_mac`         | MAC does not match any provided secret          |
+| `:expired`         | `now > receipt.expires_at`                      |
 
 ---
 
@@ -228,11 +293,12 @@ verify(challenge_b64, solution_b64, secrets):
 
 ### Defaults
 
-| Parameter    | Default | Notes                                      |
-| ------------ | ------- | ------------------------------------------ |
-| `difficulty` | `20`    | Static; adjust for desired work per client |
-| `k`          | `1`     | Increase for more stable solving time      |
-| `ttl`        | `60`    | Seconds; shorter reduces replay risk       |
+| Parameter      | Default | Notes                                           |
+| -------------- | ------- | ----------------------------------------------- |
+| `difficulty`   | `20`    | Static; adjust for desired work per client      |
+| `k`            | `1`     | Increase for more stable solving time           |
+| `ttl`          | `60`    | Challenge lifetime in seconds                   |
+| `receipt_ttl`  | `300`   | Receipt lifetime in seconds                     |
 
 ### Difficulty
 
@@ -244,10 +310,15 @@ verify(challenge_b64, solution_b64, secrets):
 * Higher values → more stable solving time distribution
 * Recommended range: 1–8
 
-### TTL
+### TTL (Challenge)
 
 * Recommended: 30–120 seconds
 * Shorter TTL reduces replay risk
+
+### Receipt TTL
+
+* Should be shorter than session/token lifetime in the application
+* A shorter receipt TTL forces more frequent PoW solving
 
 ---
 
@@ -257,6 +328,7 @@ verify(challenge_b64, solution_b64, secrets):
 
 * Challenges are never stored server-side
 * All validation relies solely on the challenge payload and the server secret
+* Receipts are also stateless; replay within receipt TTL is possible (by design)
 
 ---
 
@@ -282,7 +354,7 @@ verify(challenge_b64, solution_b64, secrets):
 
 * HMAC-SHA256 truncated to the first **16 bytes** (128 bits)
 * Comparison is performed in **constant time** via `:crypto.hash_equals/2`
-* Key rotation: provide a list of secrets (`secrets: ["current", "previous"]`); all are tried during verification; new challenges are signed with the **first** (current) secret
+* Key rotation: provide a list of secrets (`secrets: ["current", "previous"]`); all are tried during verification; new challenges and receipts are signed with the **first** (current) secret
 
 ---
 
@@ -290,6 +362,7 @@ verify(challenge_b64, solution_b64, secrets):
 
 * Challenge decoding and MAC check happen before PoW evaluation
 * PoW loop exits as soon as `k` valid solutions are found
+* Receipt verification (MAC + expiry) is O(1) and requires no PoW
 
 ---
 
@@ -302,14 +375,15 @@ verify(challenge_b64, solution_b64, secrets):
 
 ## Elixir Modules
 
-| Module                | Responsibility                                              |
-| --------------------- | ----------------------------------------------------------- |
-| `Challengex`          | Public API: `issue_challenge/2`, `verify/3`                 |
-| `Challengex.Plug`     | `Plug` behaviour — enforces PoW on every request            |
-| `Challengex.Verifier` | Full verification pipeline                                  |
-| `Challengex.Challenge`| Struct, MAC computation, Base64 encode/decode               |
-| `Challengex.Puzzle`   | Struct, big-endian binary encode/decode                     |
-| `Challengex.SolutionSet` | Struct, binary encode/decode                             |
+| Module                   | Responsibility                                                    |
+| ------------------------ | ----------------------------------------------------------------- |
+| `Challengex`             | Public API: `issue_challenge/2`, `verify/3`, `issue_receipt/4`, `verify_receipt/2` |
+| `Challengex.Plug`        | `Plug` behaviour — receipt check → PoW verify → challenge issue   |
+| `Challengex.Receipt`     | Struct, sign, encode, verify for PoW receipts                     |
+| `Challengex.Verifier`    | Full PoW verification pipeline                                    |
+| `Challengex.Challenge`   | Struct, MAC computation, Base64 encode/decode                     |
+| `Challengex.Puzzle`      | Struct, big-endian binary encode/decode                           |
+| `Challengex.SolutionSet` | Struct, binary encode/decode                                      |
 
 ---
 
@@ -317,22 +391,36 @@ verify(challenge_b64, solution_b64, secrets):
 
 ### Plug Options
 
-| Option       | Type              | Required | Default | Description                          |
-| ------------ | ----------------- | -------- | ------- | ------------------------------------ |
-| `:secret`    | binary            | Yes*     | —       | HMAC secret                          |
-| `:secrets`   | list of binaries  | Yes*     | —       | Secrets list for key rotation        |
-| `:difficulty`| non_neg_integer   | No       | `20`    | PoW difficulty                       |
-| `:k`         | pos_integer       | No       | `1`     | Required valid solutions             |
-| `:ttl`       | pos_integer       | No       | `60`    | Challenge lifetime (seconds)         |
+| Option          | Type              | Required | Default | Description                          |
+| --------------- | ----------------- | -------- | ------- | ------------------------------------ |
+| `:secret`       | binary            | Yes*     | —       | HMAC secret                          |
+| `:secrets`      | list of binaries  | Yes*     | —       | Secrets list for key rotation        |
+| `:difficulty`   | non_neg_integer   | No       | `20`    | PoW difficulty                       |
+| `:k`            | pos_integer       | No       | `1`     | Required valid solutions             |
+| `:ttl`          | pos_integer       | No       | `60`    | Challenge lifetime (seconds)         |
+| `:receipt_ttl`  | pos_integer       | No       | `300`   | Receipt lifetime (seconds)           |
 
 \* Exactly one of `:secret` or `:secrets` is required.
+
+### `conn.assigns.pow_receipt`
+
+After any passing request, `conn.assigns.pow_receipt` is set to a `%Challengex.Receipt{}` struct. Application code reads this to make access-control decisions. Challengex imposes no policy.
+
+Fields available to the application:
+
+| Field         | Description                                        |
+| ------------- | -------------------------------------------------- |
+| `difficulty`  | PoW difficulty that was satisfied                  |
+| `k`           | Number of valid solutions that were required       |
+| `issued_at`   | UNIX timestamp when the receipt was created        |
+| `expires_at`  | UNIX timestamp when the receipt expires            |
 
 ### Typical Stack
 
 ```
-Challengex.Plug
-   ↓
-Capability Plug
+Challengex.Plug         ← PoW gate + receipt issuance
+   ↓ conn.assigns.pow_receipt
+Application Policy Plug ← reads receipt, enforces app-specific rules
    ↓
 Application Logic
 ```
@@ -340,10 +428,27 @@ Application Logic
 ### Example
 
 ```elixir
-plug Challengex.Plug, secret: "my_hmac_secret", difficulty: 20, k: 2, ttl: 60
+plug Challengex.Plug,
+  secret: "my_hmac_secret",
+  difficulty: 20,
+  k: 2,
+  ttl: 60,
+  receipt_ttl: 300
 
 # Key rotation
-plug Challengex.Plug, secrets: ["current_secret", "previous_secret"]
+plug Challengex.Plug,
+  secrets: ["current_secret", "previous_secret"],
+  receipt_ttl: 120
+
+# Application reads receipt claims (example downstream plug)
+defmodule MyApp.PolicyPlug do
+  def call(conn, _opts) do
+    case conn.assigns[:pow_receipt] do
+      %{difficulty: d} when d >= 20 -> conn
+      _ -> conn |> send_resp(403, "") |> halt()
+    end
+  end
+end
 ```
 
 ---

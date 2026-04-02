@@ -2,6 +2,15 @@ defmodule Challengex.Plug do
   @moduledoc """
   A Plug middleware that enforces Proof-of-Work on every request.
 
+  ## Flow
+
+  1. If a valid `x-challengex-receipt` header is present → pass through immediately.
+     The decoded receipt is assigned to `conn.assigns.pow_receipt`.
+  2. If `x-challenge` + `x-solution` headers are present and valid → mint a receipt,
+     set it in the `x-challengex-receipt` response header, and pass through.
+     The newly issued receipt is also assigned to `conn.assigns.pow_receipt`.
+  3. Otherwise → respond `HTTP 401` with a fresh `x-challenge` header.
+
   ## Options
 
     * `:secret` — HMAC secret (binary). Required unless `:secrets` is given.
@@ -9,25 +18,31 @@ defmodule Challengex.Plug do
     * `:difficulty` — Leading zero bits required in the PoW hash (default: `20`).
     * `:k` — Number of valid solutions required (default: `1`).
     * `:ttl` — Challenge lifetime in seconds (default: `60`).
+    * `:receipt_ttl` — Receipt lifetime in seconds (default: `300`).
 
-  ## Protocol
+  ## `conn.assigns.pow_receipt`
 
-  Requests **without** `X-Challenge` / `X-Solution` headers receive:
+  On every passing request, `conn.assigns.pow_receipt` is set to a
+  `%Challengex.Receipt{}` struct with the following fields:
 
-      HTTP 401
-      X-Challenge: <base64-encoded challenge>
+    * `:difficulty` — PoW difficulty that was satisfied
+    * `:k` — number of valid solutions that were found
+    * `:issued_at` — UNIX timestamp in seconds
+    * `:expires_at` — UNIX timestamp in seconds
 
-  Requests **with** valid headers pass through to the next plug.
-  Invalid headers receive a fresh 401 challenge (no error details leaked).
+  Application code can read these fields to make its own access-control decisions.
 
   ## Example
 
       plug Challengex.Plug, secret: "my_secret", difficulty: 20, k: 2, ttl: 60
+
+      # Key rotation
+      plug Challengex.Plug, secrets: ["current", "previous"], receipt_ttl: 120
   """
 
   @behaviour Plug
 
-  alias Challengex.{Challenge, Verifier}
+  alias Challengex.{Challenge, Receipt, Verifier}
 
   @impl Plug
   def init(opts) do
@@ -53,29 +68,53 @@ defmodule Challengex.Plug do
       secrets: secrets,
       difficulty: Keyword.get(opts, :difficulty, 20),
       k: Keyword.get(opts, :k, 1),
-      ttl: Keyword.get(opts, :ttl, 60)
+      ttl: Keyword.get(opts, :ttl, 60),
+      receipt_ttl: Keyword.get(opts, :receipt_ttl, 300)
     }
   end
 
   @impl Plug
   def call(conn, config) do
+    receipt_header = get_header(conn, "x-challengex-receipt")
     challenge_header = get_header(conn, "x-challenge")
     solution_header = get_header(conn, "x-solution")
 
-    if challenge_header && solution_header do
-      case Verifier.verify(challenge_header, solution_header, config.secrets) do
-        :ok -> conn
-        {:error, _} -> issue_challenge(conn, config)
-      end
-    else
-      issue_challenge(conn, config)
+    cond do
+      receipt_header ->
+        verify_receipt(conn, receipt_header, config)
+
+      challenge_header && solution_header ->
+        verify_pow(conn, challenge_header, solution_header, config)
+
+      true ->
+        issue_challenge(conn, config)
     end
   end
 
-  defp get_header(conn, name) do
-    case Plug.Conn.get_req_header(conn, name) do
-      [value | _] -> value
-      [] -> nil
+  # ── private ──────────────────────────────────────────────────────────────────
+
+  defp verify_receipt(conn, receipt_b64, config) do
+    case Receipt.verify_base64(receipt_b64, config.secrets) do
+      {:ok, receipt} ->
+        Plug.Conn.assign(conn, :pow_receipt, receipt)
+
+      {:error, _} ->
+        issue_challenge(conn, config)
+    end
+  end
+
+  defp verify_pow(conn, challenge_b64, solution_b64, config) do
+    case Verifier.verify(challenge_b64, solution_b64, config.secrets) do
+      :ok ->
+        receipt = Receipt.issue(config.difficulty, config.k, ttl: config.receipt_ttl)
+        receipt_b64 = Receipt.encode_base64(receipt, hd(config.secrets))
+
+        conn
+        |> Plug.Conn.put_resp_header("x-challengex-receipt", receipt_b64)
+        |> Plug.Conn.assign(:pow_receipt, receipt)
+
+      {:error, _} ->
+        issue_challenge(conn, config)
     end
   end
 
@@ -91,5 +130,12 @@ defmodule Challengex.Plug do
     |> Plug.Conn.put_resp_header("x-challenge", Challenge.encode_base64(challenge))
     |> Plug.Conn.send_resp(401, "")
     |> Plug.Conn.halt()
+  end
+
+  defp get_header(conn, name) do
+    case Plug.Conn.get_req_header(conn, name) do
+      [value | _] -> value
+      [] -> nil
+    end
   end
 end

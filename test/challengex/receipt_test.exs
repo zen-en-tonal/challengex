@@ -1,0 +1,64 @@
+defmodule Challengex.ReceiptTest do
+  use ExUnit.Case, async: true
+
+  alias Challengex.Receipt
+
+  @secret "receipt_test_secret"
+
+  test "issue/4 returns a Receipt struct with correct fields" do
+    receipt = Receipt.issue(20, 2, ttl: 120)
+    assert receipt.version == 1
+    assert receipt.difficulty == 20
+    assert receipt.k == 2
+    assert receipt.issued_at <= System.os_time(:second)
+    assert receipt.expires_at > System.os_time(:second)
+    assert is_integer(receipt.token_nonce)
+  end
+
+  test "encode_base64 + verify_base64 round-trip" do
+    receipt = Receipt.issue(20, 1)
+    b64 = Receipt.encode_base64(receipt, @secret)
+    assert {:ok, decoded} = Receipt.verify_base64(b64, [@secret])
+    assert decoded.difficulty == receipt.difficulty
+    assert decoded.k == receipt.k
+    assert decoded.issued_at == receipt.issued_at
+    assert decoded.expires_at == receipt.expires_at
+    assert decoded.token_nonce == receipt.token_nonce
+  end
+
+  test "verify_base64 succeeds with key rotation" do
+    receipt = Receipt.issue(10, 1)
+    b64 = Receipt.encode_base64(receipt, @secret)
+    assert {:ok, _} = Receipt.verify_base64(b64, ["old_secret", @secret])
+  end
+
+  test "verify_base64 fails with wrong secret" do
+    receipt = Receipt.issue(10, 1)
+    b64 = Receipt.encode_base64(receipt, @secret)
+    assert {:error, :bad_mac} = Receipt.verify_base64(b64, ["wrong"])
+  end
+
+  test "verify_base64 fails for expired receipt" do
+    receipt = Receipt.issue(10, 1, ttl: -1)
+    b64 = Receipt.encode_base64(receipt, @secret)
+    assert {:error, :expired} = Receipt.verify_base64(b64, [@secret])
+  end
+
+  test "verify_base64 detects tampered payload" do
+    receipt = Receipt.issue(10, 1)
+    <<_first::8, rest::binary>> = Receipt.encode(receipt, @secret)
+    tampered = Base.encode64(<<0xFF, rest::binary>>)
+    assert {:error, _} = Receipt.verify_base64(tampered, [@secret])
+  end
+
+  test "verify_base64 returns error for garbage input" do
+    assert {:error, :invalid_receipt} = Receipt.verify_base64("!!!notbase64", [@secret])
+    assert {:error, :invalid_receipt} = Receipt.verify_base64(Base.encode64("short"), [@secret])
+  end
+
+  test "two issues produce different token_nonces" do
+    r1 = Receipt.issue(10, 1)
+    r2 = Receipt.issue(10, 1)
+    refute r1.token_nonce == r2.token_nonce
+  end
+end
