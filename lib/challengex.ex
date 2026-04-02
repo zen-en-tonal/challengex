@@ -8,6 +8,8 @@ defmodule Challengex do
 
       plug Challengex.Plug, secret: "my_hmac_secret", difficulty: 20, k: 1, ttl: 60
 
+      plug Challengex.Plug, secret: "my_hmac_secret", difficulty: MyApp.PowDifficulty
+
   ### Flow
 
   1. Request with a valid `x-challengex-receipt` header → passes through immediately.
@@ -53,7 +55,11 @@ defmodule Challengex do
   `:invalid_challenge`, `:bad_mac`, `:expired`, `:invalid_solution_set`,
   `:insufficient_solutions`.
   """
-  @spec verify(challenge_b64 :: String.t(), solution_b64 :: String.t(), secrets :: binary() | [binary()]) ::
+  @spec verify(
+          challenge_b64 :: String.t(),
+          solution_b64 :: String.t(),
+          secrets :: binary() | [binary()]
+        ) ::
           :ok | {:error, atom()}
   def verify(challenge_b64, solution_b64, secret) when is_binary(secret) do
     Verifier.verify(challenge_b64, solution_b64, [secret])
@@ -71,7 +77,12 @@ defmodule Challengex do
 
     * `:ttl` — receipt lifetime in seconds (default: `300`)
   """
-  @spec issue_receipt(secret :: binary(), difficulty :: non_neg_integer(), k :: pos_integer(), opts :: keyword()) :: String.t()
+  @spec issue_receipt(
+          secret :: binary(),
+          difficulty :: non_neg_integer(),
+          k :: pos_integer(),
+          opts :: keyword()
+        ) :: String.t()
   def issue_receipt(secret, difficulty, k, opts \\ []) do
     difficulty
     |> Receipt.issue(k, opts)

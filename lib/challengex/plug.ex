@@ -17,7 +17,8 @@ defmodule Challengex.Plug do
 
     * `:secret` — HMAC secret (binary). Required unless `:secrets` is given.
     * `:secrets` — List of HMAC secrets for key rotation (tried in order). Required unless `:secret` is given.
-    * `:difficulty` — Leading zero bits required in the PoW hash (default: `20`).
+    * `:difficulty` — Leading zero bits required in the PoW hash (default: `20`),
+      or a module implementing `Challengex.Difficulty` for request-aware difficulty.
     * `:k` — Number of valid solutions required (default: `1`).
     * `:ttl` — Challenge lifetime in seconds (default: `60`).
     * `:receipt_ttl` — Receipt lifetime in seconds (default: `300`).
@@ -52,6 +53,9 @@ defmodule Challengex.Plug do
 
       # Key rotation
       plug Challengex.Plug, secrets: ["current", "previous"], receipt_ttl: 120
+
+      # Request-aware difficulty
+      plug Challengex.Plug, secret: "my_secret", difficulty: MyApp.PowDifficulty
   """
 
   @behaviour Plug
@@ -60,13 +64,17 @@ defmodule Challengex.Plug do
 
   @impl Plug
   def init(opts) do
+    difficulty = validate_difficulty_option(Keyword.get(opts, :difficulty, 20))
+
     secrets =
       cond do
         Keyword.has_key?(opts, :secrets) ->
           secrets = Keyword.fetch!(opts, :secrets)
+
           unless is_list(secrets) and Enum.all?(secrets, &is_binary/1) do
             raise ArgumentError, ":secrets must be a list of binaries"
           end
+
           secrets
 
         Keyword.has_key?(opts, :secret) ->
@@ -80,10 +88,10 @@ defmodule Challengex.Plug do
 
     %{
       secrets: secrets,
-      difficulty: Keyword.get(opts, :difficulty, 20),
-      k: Keyword.get(opts, :k, 1),
-      ttl: Keyword.get(opts, :ttl, 60),
-      receipt_ttl: Keyword.get(opts, :receipt_ttl, 300),
+      difficulty: difficulty,
+      k: validate_positive_integer(Keyword.get(opts, :k, 1), :k),
+      ttl: validate_positive_integer(Keyword.get(opts, :ttl, 60), :ttl),
+      receipt_ttl: validate_positive_integer(Keyword.get(opts, :receipt_ttl, 300), :receipt_ttl),
       cookie_name: Keyword.get(opts, :cookie_name, "pow_receipt"),
       cookie_secure: Keyword.get(opts, :cookie_secure, false),
       cookie_http_only: Keyword.get(opts, :cookie_http_only, true),
@@ -129,7 +137,11 @@ defmodule Challengex.Plug do
   defp verify_pow(conn, challenge_b64, solution_b64, config) do
     case Verifier.verify(challenge_b64, solution_b64, config.secrets) do
       :ok ->
-        receipt = Receipt.issue(config.difficulty, config.k, ttl: config.receipt_ttl)
+        {:ok, challenge} = Challenge.decode_base64(challenge_b64)
+
+        receipt =
+          Receipt.issue(challenge.puzzle.difficulty, challenge.puzzle.k, ttl: config.receipt_ttl)
+
         receipt_b64 = Receipt.encode_base64(receipt, hd(config.secrets))
 
         conn
@@ -152,9 +164,11 @@ defmodule Challengex.Plug do
   end
 
   defp issue_challenge(conn, config) do
+    difficulty = resolve_difficulty(conn, config)
+
     challenge =
       Challenge.issue(hd(config.secrets),
-        difficulty: config.difficulty,
+        difficulty: difficulty,
         k: config.k,
         ttl: config.ttl
       )
@@ -170,5 +184,56 @@ defmodule Challengex.Plug do
       [value | _] -> value
       [] -> nil
     end
+  end
+
+  defp resolve_difficulty(_conn, %{difficulty: difficulty}) when is_integer(difficulty),
+    do: difficulty
+
+  defp resolve_difficulty(conn, %{difficulty: module}) when is_atom(module) do
+    module
+    |> apply(:difficulty, [conn])
+    |> validate_resolved_difficulty(module)
+  end
+
+  defp validate_difficulty_option(difficulty) when is_integer(difficulty) do
+    validate_difficulty(
+      difficulty,
+      ":difficulty must be an integer in 1..256 or a module implementing Challengex.Difficulty"
+    )
+  end
+
+  defp validate_difficulty_option(module) when is_atom(module) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :difficulty, 1) do
+      module
+    else
+      raise ArgumentError,
+            ":difficulty module must export difficulty/1 and implement Challengex.Difficulty"
+    end
+  end
+
+  defp validate_difficulty_option(_) do
+    raise ArgumentError,
+          ":difficulty must be an integer in 1..256 or a module implementing Challengex.Difficulty"
+  end
+
+  defp validate_resolved_difficulty(difficulty, module) do
+    validate_difficulty(
+      difficulty,
+      "#{inspect(module)}.difficulty/1 must return an integer in 1..256"
+    )
+  end
+
+  defp validate_difficulty(difficulty, error_message) do
+    if is_integer(difficulty) and difficulty in 1..256 do
+      difficulty
+    else
+      raise ArgumentError, error_message
+    end
+  end
+
+  defp validate_positive_integer(value, _name) when is_integer(value) and value > 0, do: value
+
+  defp validate_positive_integer(_, name) do
+    raise ArgumentError, "#{name} must be a positive integer"
   end
 end

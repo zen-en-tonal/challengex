@@ -6,6 +6,21 @@ defmodule Challengex.PlugTest do
 
   alias Challengex.{Challenge, Puzzle, Receipt, SolutionSet}
 
+  defmodule RouteDifficulty do
+    @behaviour Challengex.Difficulty
+
+    @impl true
+    def difficulty(%Plug.Conn{request_path: "/hard"}), do: 2
+    def difficulty(_conn), do: 1
+  end
+
+  defmodule InvalidDifficulty do
+    @behaviour Challengex.Difficulty
+
+    @impl true
+    def difficulty(_conn), do: 0
+  end
+
   @secret "plug_test_secret"
   @opts Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300)
 
@@ -27,6 +42,18 @@ defmodule Challengex.PlugTest do
     s_b64 = Base.encode64(SolutionSet.encode(SolutionSet.new(solutions)))
 
     conn(:get, "/")
+    |> Plug.Conn.put_req_header("x-challenge", c_b64)
+    |> Plug.Conn.put_req_header("x-solution", s_b64)
+    |> Challengex.Plug.call(opts)
+  end
+
+  defp solve_dynamic_and_call(opts, path) do
+    challenge_conn = conn(:get, path) |> Challengex.Plug.call(opts)
+    [c_b64] = Plug.Conn.get_resp_header(challenge_conn, "x-challenge")
+    {:ok, challenge} = Challenge.decode_base64(c_b64)
+    s_b64 = Base.encode64(SolutionSet.encode(SolutionSet.new(solve(challenge.puzzle))))
+
+    conn(:get, path)
     |> Plug.Conn.put_req_header("x-challenge", c_b64)
     |> Plug.Conn.put_req_header("x-solution", s_b64)
     |> Challengex.Plug.call(opts)
@@ -175,6 +202,17 @@ defmodule Challengex.PlugTest do
     assert opts.receipt_ttl == 120
   end
 
+  test "init/1 accepts difficulty module" do
+    opts = Challengex.Plug.init(secret: "s", difficulty: RouteDifficulty)
+    assert opts.difficulty == RouteDifficulty
+  end
+
+  test "init/1 raises for difficulty module without callback" do
+    assert_raise ArgumentError, fn ->
+      Challengex.Plug.init(secret: "s", difficulty: String)
+    end
+  end
+
   test "init/1 stores cookie options with defaults" do
     opts = Challengex.Plug.init(secret: "s")
     assert opts.cookie_name == "pow_receipt"
@@ -184,12 +222,14 @@ defmodule Challengex.PlugTest do
   end
 
   test "init/1 accepts custom cookie options" do
-    opts = Challengex.Plug.init(
-      secret: "s",
-      cookie_name: "my_receipt",
-      cookie_secure: true,
-      cookie_same_site: "Strict"
-    )
+    opts =
+      Challengex.Plug.init(
+        secret: "s",
+        cookie_name: "my_receipt",
+        cookie_secure: true,
+        cookie_same_site: "Strict"
+      )
+
     assert opts.cookie_name == "my_receipt"
     assert opts.cookie_secure == true
     assert opts.cookie_same_site == "Strict"
@@ -263,5 +303,38 @@ defmodule Challengex.PlugTest do
     conn = solve_and_call(@secret, opts)
     assert conn.resp_cookies["my_pow"] != nil
     assert conn.resp_cookies["pow_receipt"] == nil
+  end
+
+  # ── dynamic difficulty ────────────────────────────────────────────────────────
+
+  test "dynamic difficulty module issues request-specific challenge difficulty" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: RouteDifficulty, k: 1, ttl: 60)
+
+    conn =
+      conn(:get, "/hard")
+      |> Challengex.Plug.call(opts)
+
+    assert conn.status == 401
+    assert [challenge_b64] = Plug.Conn.get_resp_header(conn, "x-challenge")
+    assert {:ok, challenge} = Challenge.decode_base64(challenge_b64)
+    assert challenge.puzzle.difficulty == 2
+  end
+
+  test "dynamic difficulty receipt reflects verified challenge difficulty" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: RouteDifficulty, k: 1, ttl: 60)
+    conn = solve_dynamic_and_call(opts, "/hard")
+
+    refute conn.halted
+    assert %Receipt{} = conn.assigns.pow_receipt
+    assert conn.assigns.pow_receipt.difficulty == 2
+  end
+
+  test "dynamic difficulty module must return a valid difficulty" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: InvalidDifficulty)
+
+    assert_raise ArgumentError, fn ->
+      conn(:get, "/")
+      |> Challengex.Plug.call(opts)
+    end
   end
 end

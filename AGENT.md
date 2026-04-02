@@ -10,6 +10,8 @@ It enforces a simple rule:
 
 After a client passes the PoW check, Challengex issues a signed **receipt token** — a minimal, policy-free attestation that the work was done. Applications decide what the receipt means for their access control. Challengex does **not** own application policy.
 
+Challenge difficulty may be static or request-aware. `Challengex.Plug` accepts either a fixed integer difficulty or an application-defined module that derives difficulty from `Plug.Conn`.
+
 This module is intentionally minimal and **does not perform authentication or authorization**. It is designed to be composed with other middleware (e.g. Capability Plug).
 
 ---
@@ -78,6 +80,8 @@ Wire format: **25 bytes**
 | `k`          | uint32  | Number of valid solutions required                 |
 | `expires_at` | uint64  | UNIX timestamp in seconds                          |
 | `nonce`      | uint64  | Cryptographically random value (64 bits entropy)   |
+
+When `Challengex.Plug` is configured with a dynamic difficulty module, the difficulty field is resolved from the incoming `Plug.Conn` at challenge-issuance time and embedded into the puzzle.
 
 ---
 
@@ -212,7 +216,7 @@ Server performs (in order, fail-fast):
 4. Decode solution set from Base64
 5. PoW validation
 
-If all pass → a signed **receipt** is minted, returned in the `x-challengex-receipt` response header, and assigned to `conn.assigns.pow_receipt`. The request proceeds.
+If all pass → a signed **receipt** is minted from the verified challenge's embedded difficulty and `k`, returned in the `x-challengex-receipt` response header, and assigned to `conn.assigns.pow_receipt`. The request proceeds.
 Otherwise → a fresh challenge is issued (HTTP 401 + new `x-challenge`).
 
 ---
@@ -295,7 +299,7 @@ verify(challenge_b64, solution_b64, secrets):
 
 | Parameter      | Default | Notes                                           |
 | -------------- | ------- | ----------------------------------------------- |
-| `difficulty`   | `20`    | Static; adjust for desired work per client      |
+| `difficulty`   | `20`    | Static by default; may also be resolved per request via module |
 | `k`            | `1`     | Increase for more stable solving time           |
 | `ttl`          | `60`    | Challenge lifetime in seconds                   |
 | `receipt_ttl`  | `300`   | Receipt lifetime in seconds                     |
@@ -303,7 +307,8 @@ verify(challenge_b64, solution_b64, secrets):
 ### Difficulty
 
 * Static: fixed value (e.g. 18–22)
-* Dynamic: adjusted based on system load (future extension)
+* Request-aware: supply a module implementing `Challengex.Difficulty`; it receives `Plug.Conn` and returns a difficulty in `1..256`
+* Application-defined adaptive/load-based policies can be built on top of that callback
 
 ### Solution Count (`k`)
 
@@ -378,6 +383,7 @@ verify(challenge_b64, solution_b64, secrets):
 | Module                   | Responsibility                                                    |
 | ------------------------ | ----------------------------------------------------------------- |
 | `Challengex`             | Public API: `issue_challenge/2`, `verify/3`, `issue_receipt/4`, `verify_receipt/2` |
+| `Challengex.Difficulty`  | Behaviour for request-aware difficulty resolution                    |
 | `Challengex.Plug`        | `Plug` behaviour — receipt check → PoW verify → challenge issue   |
 | `Challengex.Receipt`     | Struct, sign, encode, verify for PoW receipts                     |
 | `Challengex.Verifier`    | Full PoW verification pipeline                                    |
@@ -395,7 +401,7 @@ verify(challenge_b64, solution_b64, secrets):
 | --------------- | ----------------- | -------- | ------- | ------------------------------------ |
 | `:secret`       | binary            | Yes*     | —       | HMAC secret                          |
 | `:secrets`      | list of binaries  | Yes*     | —       | Secrets list for key rotation        |
-| `:difficulty`   | non_neg_integer   | No       | `20`    | PoW difficulty                       |
+| `:difficulty`   | pos_integer \| module() | No  | `20`    | PoW difficulty or difficulty resolver module |
 | `:k`            | pos_integer       | No       | `1`     | Required valid solutions             |
 | `:ttl`          | pos_integer       | No       | `60`    | Challenge lifetime (seconds)         |
 | `:receipt_ttl`  | pos_integer       | No       | `300`   | Receipt lifetime (seconds)           |
@@ -440,6 +446,11 @@ plug Challengex.Plug,
   secrets: ["current_secret", "previous_secret"],
   receipt_ttl: 120
 
+# Request-aware difficulty
+plug Challengex.Plug,
+  secret: "my_hmac_secret",
+  difficulty: MyApp.PowDifficulty
+
 # Application reads receipt claims (example downstream plug)
 defmodule MyApp.PolicyPlug do
   def call(conn, _opts) do
@@ -457,8 +468,7 @@ end
 
 Optional features not yet implemented:
 
-* Adaptive difficulty (load-based)
+* Built-in adaptive difficulty policies
 * Proof-of-Work variants (memory-hard)
 * Context binding (IP / endpoint hash in puzzle)
 * Multi-algorithm support (versioned via `puzzle.version`)
-
