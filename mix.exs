@@ -8,7 +8,8 @@ defmodule Challengex.MixProject do
       elixir: "~> 1.19",
       start_permanent: Mix.env() == :prod,
       dialyzer: [plt_file: {:no_warn, "priv/plts/dialyzer.plt"}],
-      deps: deps()
+      deps: deps(),
+      aliases: aliases()
     ]
   end
 
@@ -25,8 +26,21 @@ defmodule Challengex.MixProject do
       {:plug, "~> 1.0"},
       {:phoenix_html, "~> 4.2"},
       {:phoenix_live_view, "~> 1.0"},
+      {:esbuild, "~> 0.9", runtime: Mix.env() == :dev},
       # for development and testing
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
+    ]
+  end
+
+  defp aliases do
+    [
+      # Install npm deps then build both bundles
+      "assets.setup": [
+        "cmd wasm-pack build clients/wasm --target web --out-dir pkg --release",
+        "cmd npm install --prefix clients"
+      ],
+      "assets.build": ["esbuild solver", "esbuild worker"],
+      "assets.deploy": ["esbuild solver --minify", "esbuild worker --minify"]
     ]
   end
 end

@@ -9,7 +9,7 @@
  * `startAt` and `solutions` values use string-serialised BigInt to avoid
  * JSON's lack of native bigint support.
  */
-import { solveChallenge } from "./solver.js";
+import { solveChallenge } from "./solver_wasm.js";
 
 type WorkerRequest = {
   challengeB64: string;

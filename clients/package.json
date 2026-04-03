@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "shared",
-    "js"
+    "js",
+    "wasm/pkg"
   ]
 }
