@@ -235,6 +235,107 @@ defmodule Challengex.PlugTest do
     assert opts.cookie_same_site == "Strict"
   end
 
+  # ── runtime secret resolution ─────────────────────────────────────────────
+
+  test "init/1 accepts 0-arity function as :secret (deferred to call time)" do
+    secret_fn = fn -> @secret end
+    opts = Challengex.Plug.init(secret: secret_fn, difficulty: 1)
+    assert is_function(opts.secrets, 0)
+    assert opts.secrets.() == [@secret]
+  end
+
+  test "init/1 accepts MFA tuple as :secret (deferred to call time)" do
+    opts = Challengex.Plug.init(secret: {Kernel, :to_string, [@secret]}, difficulty: 1)
+    assert is_function(opts.secrets, 0)
+    assert opts.secrets.() == [@secret]
+  end
+
+  test "init/1 accepts 0-arity function as :secrets (deferred to call time)" do
+    secrets_fn = fn -> [@secret] end
+    opts = Challengex.Plug.init(secrets: secrets_fn, difficulty: 1)
+    assert is_function(opts.secrets, 0)
+    assert opts.secrets.() == [@secret]
+  end
+
+  test "init/1 accepts MFA tuple as :secrets (deferred to call time)" do
+    opts = Challengex.Plug.init(secrets: {List, :wrap, [@secret]}, difficulty: 1)
+    assert match?({_, _, _}, opts.secrets)
+    {m, f, a} = opts.secrets
+    assert apply(m, f, a) == [@secret]
+  end
+
+  test "function :secret is resolved at call time" do
+    secret_fn = fn -> @secret end
+    opts = Challengex.Plug.init(secret: secret_fn, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300)
+
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret])
+  end
+
+  test "MFA :secret is resolved at call time" do
+    opts =
+      Challengex.Plug.init(
+        secret: {Kernel, :to_string, [@secret]},
+        difficulty: 1,
+        k: 1,
+        ttl: 60,
+        receipt_ttl: 300
+      )
+
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret])
+  end
+
+  test "function :secrets is resolved at call time" do
+    secrets_fn = fn -> [@secret] end
+    opts = Challengex.Plug.init(secrets: secrets_fn, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300)
+
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret])
+  end
+
+  test "init/1 raises for invalid :secret type" do
+    assert_raise ArgumentError, fn ->
+      Challengex.Plug.init(secret: 12345)
+    end
+  end
+
+  test "init/1 raises for invalid :secrets type" do
+    assert_raise ArgumentError, fn ->
+      Challengex.Plug.init(secrets: "not_a_list")
+    end
+  end
+
+  test "MFA :secrets is resolved at call time" do
+    opts =
+      Challengex.Plug.init(
+        secrets: {List, :wrap, [@secret]},
+        difficulty: 1,
+        k: 1,
+        ttl: 60,
+        receipt_ttl: 300
+      )
+
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret])
+  end
+
+  test "resolver returning non-list raises at call time" do
+    opts = Challengex.Plug.init(secret: fn -> :not_a_binary end, difficulty: 1)
+
+    assert_raise ArgumentError, fn ->
+      conn(:get, "/") |> Challengex.Plug.call(opts)
+    end
+  end
+
   # ── cookie flow ───────────────────────────────────────────────────────────────
 
   test "valid challenge+solution → receipt is set in response cookie" do

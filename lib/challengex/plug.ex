@@ -15,8 +15,14 @@ defmodule Challengex.Plug do
 
   ## Options
 
-    * `:secret` — HMAC secret (binary). Required unless `:secrets` is given.
-    * `:secrets` — List of HMAC secrets for key rotation (tried in order). Required unless `:secret` is given.
+    * `:secret` — HMAC secret (binary), a 0-arity function, or an `{m, f, a}`
+      MFA tuple that returns a binary at request time. Required unless `:secrets`
+      is given. Using a function or MFA defers resolution to runtime, allowing
+      secrets to be loaded from environment variables or application config without
+      baking them in at compile time.
+    * `:secrets` — List of HMAC secrets for key rotation (tried in order), a
+      0-arity function, or an MFA tuple that returns such a list at request time.
+      Required unless `:secret` is given.
     * `:difficulty` — Leading zero bits required in the PoW hash (default: `20`),
       or a module implementing `Challengex.Difficulty` for request-aware difficulty.
     * `:k` — Number of valid solutions required (default: `1`).
@@ -50,6 +56,16 @@ defmodule Challengex.Plug do
         cookie_name: "pow_receipt",
         cookie_secure: true,
         cookie_same_site: "Strict"
+
+      # Runtime secret from environment variable (deferred to call time)
+      plug Challengex.Plug,
+        secret: {System, :fetch_env!, ["POW_SECRET"]},
+        difficulty: 20
+
+      # Runtime secret via 0-arity function
+      plug Challengex.Plug,
+        secret: fn -> Application.fetch_env!(:my_app, :pow_secret) end,
+        difficulty: 20
 
       # Key rotation
       plug Challengex.Plug, secrets: ["current", "previous"], receipt_ttl: 120

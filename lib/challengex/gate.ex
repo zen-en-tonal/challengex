@@ -9,18 +9,10 @@ defmodule Challengex.Gate do
     secrets =
       cond do
         Keyword.has_key?(opts, :secrets) ->
-          secrets = Keyword.fetch!(opts, :secrets)
-
-          unless is_list(secrets) and Enum.all?(secrets, &is_binary/1) do
-            raise ArgumentError, ":secrets must be a list of binaries"
-          end
-
-          secrets
+          validate_secrets_option(Keyword.fetch!(opts, :secrets))
 
         Keyword.has_key?(opts, :secret) ->
-          secret = Keyword.fetch!(opts, :secret)
-          unless is_binary(secret), do: raise(ArgumentError, ":secret must be a binary")
-          [secret]
+          validate_secret_option(Keyword.fetch!(opts, :secret))
 
         true ->
           raise ArgumentError, "Challengex.Plug requires :secret or :secrets option"
@@ -40,6 +32,7 @@ defmodule Challengex.Gate do
   end
 
   def call(conn, config) do
+    config = resolve_secrets(config)
     conn = Plug.Conn.fetch_cookies(conn)
     receipt_b64 = get_receipt_token(conn, config)
     challenge_header = get_header(conn, "x-challenge")
@@ -170,5 +163,63 @@ defmodule Challengex.Gate do
 
   defp validate_positive_integer(_, name) do
     raise ArgumentError, "#{name} must be a positive integer"
+  end
+
+  # Accepts a single binary secret, a 0-arity function, or an MFA tuple that
+  # returns a binary at call time. Wraps the value so config.secrets is always
+  # a list or a resolver that returns a list.
+  defp validate_secret_option(secret) when is_binary(secret), do: [secret]
+
+  defp validate_secret_option(fun) when is_function(fun, 0), do: fn -> [fun.()] end
+
+  defp validate_secret_option({m, f, a}) when is_atom(m) and is_atom(f) and is_list(a),
+    do: fn -> [apply(m, f, a)] end
+
+  defp validate_secret_option(_),
+    do:
+      raise(
+        ArgumentError,
+        ":secret must be a binary or a 0-arity function/MFA returning a binary"
+      )
+
+  # Accepts a list of binary secrets, a 0-arity function, or an MFA tuple that
+  # returns a list of binaries at call time.
+  defp validate_secrets_option(secrets) when is_list(secrets) do
+    unless Enum.all?(secrets, &is_binary/1) do
+      raise ArgumentError, ":secrets must be a list of binaries"
+    end
+
+    secrets
+  end
+
+  defp validate_secrets_option(fun) when is_function(fun, 0), do: fun
+
+  defp validate_secrets_option({m, f, a}) when is_atom(m) and is_atom(f) and is_list(a),
+    do: {m, f, a}
+
+  defp validate_secrets_option(_),
+    do:
+      raise(
+        ArgumentError,
+        ":secrets must be a list of binaries or a 0-arity function/MFA returning a list of binaries"
+      )
+
+  # Resolves lazy secret resolvers (function or MFA) to a concrete list of
+  # binaries, leaving already-resolved lists unchanged.
+  defp resolve_secrets(%{secrets: secrets} = config) when is_list(secrets), do: config
+
+  defp resolve_secrets(%{secrets: resolver} = config) do
+    secrets =
+      case resolver do
+        fun when is_function(fun, 0) -> fun.()
+        {m, f, a} -> apply(m, f, a)
+      end
+
+    unless match?([_ | _], secrets) and Enum.all?(secrets, &is_binary/1) do
+      raise ArgumentError,
+            "secrets resolver must return a non-empty list of binaries, got: #{inspect(secrets)}"
+    end
+
+    %{config | secrets: secrets}
   end
 end

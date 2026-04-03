@@ -67,6 +67,11 @@ defmodule Challengex.ChallengePagePlug do
         ttl: 60,
         receipt_ttl: 300
 
+      # Runtime secret from environment variable (deferred to call time)
+      plug Challengex.ChallengePagePlug,
+        secret: {System, :fetch_env!, ["POW_SECRET"]},
+        difficulty: 20
+
       # Custom renderer
       plug Challengex.ChallengePagePlug,
         secret: "my_hmac_secret",

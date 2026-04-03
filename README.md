@@ -149,8 +149,8 @@ Challengex does not interpret receipts as authorization. Downstream plugs or app
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `:secret` | binary | — | Current HMAC secret |
-| `:secrets` | list(binary) | — | Secrets for key rotation |
+| `:secret` | `binary \| (-> binary) \| {m, f, a}` | — | Current HMAC secret; a 0-arity function or MFA tuple is called at request time, enabling runtime resolution from environment variables or application config |
+| `:secrets` | `[binary] \| (-> [binary]) \| {m, f, a}` | — | Secrets for key rotation; a 0-arity function or MFA tuple is called at request time |
 | `:difficulty` | pos_integer \| module() | `20` | Static difficulty or request-aware difficulty module |
 | `:k` | pos_integer | `1` | Number of required valid solutions |
 | `:ttl` | pos_integer | `60` | Challenge lifetime in seconds |
@@ -161,6 +161,14 @@ Challengex does not interpret receipts as authorization. Downstream plugs or app
 | `:cookie_same_site` | binary | `"Lax"` | Sets the cookie `SameSite` attribute |
 
 Exactly one of `:secret` or `:secrets` is required.
+
+Using a function or MFA for `:secret`/`:secrets` defers resolution to request time. This lets you load secrets from environment variables (e.g. `System.fetch_env!/1`) or application config (`Application.fetch_env!/2`) without baking them in at compile time:
+
+```elixir
+plug Challengex.Plug,
+  secret: {System, :fetch_env!, ["POW_HMAC_SECRET"]},
+  difficulty: 20
+```
 
 `Challengex.ChallengePagePlug` accepts the same options plus:
 
