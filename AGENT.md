@@ -401,6 +401,7 @@ verify(challenge_b64, solution_b64, secrets):
 
 | Option          | Type              | Required | Default | Description                          |
 | --------------- | ----------------- | -------- | ------- | ------------------------------------ |
+| `:otp_app`      | atom              | No       | —       | OTP app name for runtime config lookup via `Application.get_env/3` |
 | `:secret`       | binary            | Yes*     | —       | HMAC secret                          |
 | `:secrets`      | list of binaries  | Yes*     | —       | Secrets list for key rotation        |
 | `:difficulty`   | pos_integer \| module() | No  | `20`    | PoW difficulty or difficulty resolver module |
@@ -408,7 +409,7 @@ verify(challenge_b64, solution_b64, secrets):
 | `:ttl`          | pos_integer       | No       | `60`    | Challenge lifetime (seconds)         |
 | `:receipt_ttl`  | pos_integer       | No       | `300`   | Receipt lifetime (seconds)           |
 
-\* Exactly one of `:secret` or `:secrets` is required.
+\* Exactly one of `:secret` or `:secrets` is required (either inline or via application config when `:otp_app` is set).
 
 ### `conn.assigns.pow_receipt`
 
@@ -452,6 +453,10 @@ plug Challengex.Plug,
 plug Challengex.Plug,
   secret: "my_hmac_secret",
   difficulty: MyApp.PowDifficulty
+
+# Runtime configuration via application config (secret set in config/runtime.exs)
+# config :my_app, Challengex.Plug, secret: System.fetch_env!("POW_SECRET"), difficulty: 20
+plug Challengex.Plug, otp_app: :my_app
 
 # Application reads receipt claims (example downstream plug)
 defmodule MyApp.PolicyPlug do

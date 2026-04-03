@@ -213,6 +213,63 @@ defmodule Challengex.PlugTest do
     end
   end
 
+  # ── otp_app runtime configuration ─────────────────────────────────────────
+
+  test "init/1 with otp_app returns a lazy config tuple" do
+    result = Challengex.Plug.init(otp_app: :challengex)
+    assert {:otp_app, :challengex, []} = result
+  end
+
+  test "init/1 with otp_app preserves remaining opts in the tuple" do
+    result = Challengex.Plug.init(otp_app: :challengex, difficulty: 1)
+    assert {:otp_app, :challengex, [difficulty: 1]} = result
+  end
+
+  test "call/2 resolves config from application env when otp_app is set" do
+    Application.put_env(:challengex, Challengex.Plug, secret: @secret, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300)
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.Plug) end)
+
+    opts = Challengex.Plug.init(otp_app: :challengex)
+    conn = conn(:get, "/") |> Challengex.Plug.call(opts)
+    assert conn.status == 401
+    assert [_] = Plug.Conn.get_resp_header(conn, "x-challenge")
+  end
+
+  test "call/2 with otp_app: valid challenge+solution passes through" do
+    Application.put_env(:challengex, Challengex.Plug, secret: @secret, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300)
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.Plug) end)
+
+    opts = Challengex.Plug.init(otp_app: :challengex)
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret])
+  end
+
+  test "call/2 with otp_app: inline opts override app config" do
+    Application.put_env(:challengex, Challengex.Plug, secret: "other_secret", difficulty: 1)
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.Plug) end)
+
+    opts = Challengex.Plug.init(otp_app: :challengex, secret: @secret)
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+  end
+
+  test "call/2 raises when otp_app config is missing secret" do
+    Application.put_env(:challengex, Challengex.Plug, difficulty: 1)
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.Plug) end)
+
+    opts = Challengex.Plug.init(otp_app: :challengex)
+
+    assert_raise ArgumentError, fn ->
+      conn(:get, "/") |> Challengex.Plug.call(opts)
+    end
+  end
+
   test "init/1 stores cookie options with defaults" do
     opts = Challengex.Plug.init(secret: "s")
     assert opts.cookie_name == "pow_receipt"

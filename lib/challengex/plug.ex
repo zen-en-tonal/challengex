@@ -15,6 +15,11 @@ defmodule Challengex.Plug do
 
   ## Options
 
+    * `:otp_app` — OTP application name. When provided, configuration is read at
+      runtime from `Application.get_env(otp_app, Challengex.Plug, [])`. Any options
+      passed directly to the plug override the application config. This allows
+      secrets and other settings to be set via `config/runtime.exs` so they are
+      resolved at boot time rather than compile time.
     * `:secret` — HMAC secret (binary). Required unless `:secrets` is given.
     * `:secrets` — List of HMAC secrets for key rotation (tried in order). Required unless `:secret` is given.
     * `:difficulty` — Leading zero bits required in the PoW hash (default: `20`),
@@ -56,6 +61,11 @@ defmodule Challengex.Plug do
 
       # Request-aware difficulty
       plug Challengex.Plug, secret: "my_secret", difficulty: MyApp.PowDifficulty
+
+      # Runtime configuration via application config
+      # In config/runtime.exs:
+      #   config :my_app, Challengex.Plug, secret: System.fetch_env!("POW_SECRET")
+      plug Challengex.Plug, otp_app: :my_app
   """
 
   @behaviour Plug
@@ -63,10 +73,25 @@ defmodule Challengex.Plug do
   alias Challengex.Gate
 
   @impl Plug
-  def init(opts), do: Gate.init(opts)
+  def init(opts) do
+    case Keyword.pop(opts, :otp_app) do
+      {nil, opts} -> Gate.init(opts)
+      {otp_app, remaining_opts} -> {:otp_app, otp_app, remaining_opts}
+    end
+  end
 
   @impl Plug
+  def call(conn, {:otp_app, otp_app, static_opts}) do
+    app_opts = Application.get_env(otp_app, __MODULE__, [])
+    config = Gate.init(Keyword.merge(app_opts, static_opts))
+    do_call(conn, config)
+  end
+
   def call(conn, config) do
+    do_call(conn, config)
+  end
+
+  defp do_call(conn, config) do
     case Gate.call(conn, config) do
       {:ok, conn} ->
         conn
