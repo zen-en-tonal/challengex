@@ -15,7 +15,7 @@ defmodule Challengex.ChallengePagePlug do
 
   ## Options
 
-  Accepts every option that `Challengex.Plug` accepts, plus:
+  Accepts every option that `Challengex.Plug` accepts (including `:otp_app`), plus:
 
     * `:renderer` — `{module, function_name}` tuple or 1-arity function that
       renders the challenge page. Defaults to
@@ -71,6 +71,11 @@ defmodule Challengex.ChallengePagePlug do
       plug Challengex.ChallengePagePlug,
         secret: "my_hmac_secret",
         renderer: {MyAppWeb.PowChallengeHTML, :page}
+
+      # Runtime configuration via application config
+      # In config/runtime.exs:
+      #   config :my_app, Challengex.ChallengePagePlug, secret: System.fetch_env!("POW_SECRET")
+      plug Challengex.ChallengePagePlug, otp_app: :my_app
   """
 
   @behaviour Plug
@@ -89,6 +94,24 @@ defmodule Challengex.ChallengePagePlug do
 
   @impl Plug
   def init(opts) do
+    case Keyword.pop(opts, :otp_app) do
+      {nil, opts} -> build_config(opts)
+      {otp_app, remaining_opts} -> {:otp_app, otp_app, remaining_opts}
+    end
+  end
+
+  @impl Plug
+  def call(conn, {:otp_app, otp_app, static_opts}) do
+    app_opts = Application.get_env(otp_app, __MODULE__, [])
+    config = build_config(Keyword.merge(app_opts, static_opts))
+    do_call(conn, config)
+  end
+
+  def call(conn, config) do
+    do_call(conn, config)
+  end
+
+  defp build_config(opts) do
     gate_config = Gate.init(opts)
 
     renderer =
@@ -113,8 +136,7 @@ defmodule Challengex.ChallengePagePlug do
     })
   end
 
-  @impl Plug
-  def call(conn, config) do
+  defp do_call(conn, config) do
     case Gate.call(conn, config) do
       {:ok, conn} ->
         conn

@@ -246,4 +246,55 @@ defmodule Challengex.ChallengePagePlugTest do
     conn = conn(:get, "/") |> Challengex.ChallengePagePlug.call(opts)
     assert conn.resp_body =~ "background: hotpink"
   end
+
+  # ── otp_app runtime configuration ─────────────────────────────────────────
+
+  test "init/1 with otp_app returns a lazy config tuple" do
+    result = Challengex.ChallengePagePlug.init(otp_app: :challengex)
+    assert {:otp_app, :challengex, []} = result
+  end
+
+  test "init/1 with otp_app preserves remaining opts in the tuple" do
+    result = Challengex.ChallengePagePlug.init(otp_app: :challengex, difficulty: 1)
+    assert {:otp_app, :challengex, [difficulty: 1]} = result
+  end
+
+  test "call/2 resolves config from application env when otp_app is set" do
+    Application.put_env(:challengex, Challengex.ChallengePagePlug,
+      secret: @secret, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300
+    )
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.ChallengePagePlug) end)
+
+    opts = Challengex.ChallengePagePlug.init(otp_app: :challengex)
+    conn = conn(:get, "/") |> Challengex.ChallengePagePlug.call(opts)
+    assert conn.status == 200
+    assert conn.halted
+    assert conn.resp_body =~ "<!DOCTYPE html>"
+  end
+
+  test "call/2 with otp_app: valid challenge+solution passes through" do
+    Application.put_env(:challengex, Challengex.ChallengePagePlug,
+      secret: @secret, difficulty: 1, k: 1, ttl: 60, receipt_ttl: 300
+    )
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.ChallengePagePlug) end)
+
+    opts = Challengex.ChallengePagePlug.init(otp_app: :challengex)
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [_] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+  end
+
+  test "call/2 with otp_app: inline opts override app config" do
+    Application.put_env(:challengex, Challengex.ChallengePagePlug,
+      secret: "other_secret", difficulty: 1
+    )
+
+    on_exit(fn -> Application.delete_env(:challengex, Challengex.ChallengePagePlug) end)
+
+    opts = Challengex.ChallengePagePlug.init(otp_app: :challengex, secret: @secret)
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+  end
 end
