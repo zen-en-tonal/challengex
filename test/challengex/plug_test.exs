@@ -394,4 +394,48 @@ defmodule Challengex.PlugTest do
       |> Challengex.Plug.call(opts)
     end
   end
+
+  # ── scope ─────────────────────────────────────────────────────────────────────
+
+  test "init/1 with scope derives cookie name automatically" do
+    opts = Challengex.Plug.init(secret: "s", scope: "bot")
+    assert opts.scope == "bot"
+    assert opts.cookie_name == "pow_receipt_bot"
+  end
+
+  test "init/1 with scope allows explicit cookie_name override" do
+    opts = Challengex.Plug.init(secret: "s", scope: "bot", cookie_name: "custom")
+    assert opts.cookie_name == "custom"
+  end
+
+  test "receipt minted by scoped plug passes the same scoped plug" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, scope: "bot")
+    conn = solve_and_call(@secret, opts)
+    refute conn.halted
+    assert [receipt_b64] = Plug.Conn.get_resp_header(conn, "x-challengex-receipt")
+    assert {:ok, _} = Receipt.verify_base64(receipt_b64, [@secret], "bot")
+  end
+
+  test "receipt from one scope is rejected by a plug with a different scope" do
+    bot_opts = Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, scope: "bot")
+    abuse_opts = Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, scope: "abuse")
+
+    bot_conn = solve_and_call(@secret, bot_opts)
+    [receipt_b64] = Plug.Conn.get_resp_header(bot_conn, "x-challengex-receipt")
+
+    conn =
+      conn(:get, "/")
+      |> Plug.Conn.put_req_header("x-challengex-receipt", receipt_b64)
+      |> Challengex.Plug.call(abuse_opts)
+
+    assert conn.halted
+    assert conn.status == 401
+  end
+
+  test "scoped plug uses its own cookie name" do
+    opts = Challengex.Plug.init(secret: @secret, difficulty: 1, k: 1, scope: "bot")
+    conn = solve_and_call(@secret, opts)
+    assert conn.resp_cookies["pow_receipt_bot"] != nil
+    assert conn.resp_cookies["pow_receipt"] == nil
+  end
 end

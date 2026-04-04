@@ -15,7 +15,8 @@ defmodule Challengex.ChallengePagePlug do
 
   ## Options
 
-  Accepts every option that `Challengex.Plug` accepts (including `:otp_app`), plus:
+  Accepts every option that `Challengex.Plug` accepts (including `:otp_app` and
+  `:scope`), plus:
 
     * `:renderer` — `{module, function_name}` tuple or 1-arity function that
       renders the challenge page. Defaults to

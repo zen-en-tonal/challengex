@@ -89,15 +89,23 @@ defmodule Challengex.Receipt do
 
   @doc "Encodes the receipt and its MAC to a 48-byte binary."
   @spec encode(t(), secret :: binary()) :: binary()
-  def encode(receipt, secret) do
+  def encode(receipt, secret), do: encode(receipt, secret, "")
+
+  @doc "Encodes the receipt and its MAC to a 48-byte binary, scoped to `scope`."
+  @spec encode(t(), secret :: binary(), scope :: binary()) :: binary()
+  def encode(receipt, secret, scope) do
     body = encode_body(receipt)
-    mac = compute_mac(secret, receipt)
+    mac = compute_mac(secret, body, scope)
     body <> mac
   end
 
   @doc "Encodes a signed receipt to a Base64 string."
   @spec encode_base64(t(), secret :: binary()) :: String.t()
-  def encode_base64(receipt, secret), do: Base.encode64(encode(receipt, secret))
+  def encode_base64(receipt, secret), do: encode_base64(receipt, secret, "")
+
+  @doc "Encodes a signed receipt to a Base64 string, scoped to `scope`."
+  @spec encode_base64(t(), secret :: binary(), scope :: binary()) :: String.t()
+  def encode_base64(receipt, secret, scope), do: Base.encode64(encode(receipt, secret, scope))
 
   @doc """
   Decodes and verifies a Base64 receipt string against a list of secrets.
@@ -106,10 +114,20 @@ defmodule Challengex.Receipt do
   """
   @spec verify_base64(String.t(), secrets :: [binary()]) ::
           {:ok, t()} | {:error, atom()}
-  def verify_base64(b64, secrets) when is_list(secrets) do
+  def verify_base64(b64, secrets), do: verify_base64(b64, secrets, "")
+
+  @doc """
+  Decodes and verifies a scoped Base64 receipt string against a list of secrets.
+
+  `scope` must match the value used when the receipt was signed with `encode_base64/3`.
+  Returns `{:ok, receipt}` or `{:error, reason}`.
+  """
+  @spec verify_base64(String.t(), secrets :: [binary()], scope :: binary()) ::
+          {:ok, t()} | {:error, atom()}
+  def verify_base64(b64, secrets, scope) when is_list(secrets) do
     with {:ok, binary} <- decode_b64(b64),
          {:ok, receipt, received_mac} <- split(binary),
-         :ok <- verify_mac(receipt, received_mac, secrets),
+         :ok <- verify_mac(receipt, received_mac, secrets, scope),
          :ok <- check_expiry(receipt) do
       {:ok, receipt}
     end
@@ -128,9 +146,12 @@ defmodule Challengex.Receipt do
     <<version::8, difficulty::32, k::32, issued_at::64, expires_at::64, token_nonce::64>>
   end
 
-  defp compute_mac(secret, receipt) do
-    body = encode_body(receipt)
-    full = :crypto.mac(:hmac, :sha256, secret, body)
+  # Prepending scope to the HMAC data provides domain separation: a receipt
+  # signed for scope "bot" is cryptographically distinct from one for "abuse".
+  # When scope is "" (default) this reduces to HMAC(secret, body), preserving
+  # backward compatibility with receipts issued before scopes were introduced.
+  defp compute_mac(secret, body, scope) do
+    full = :crypto.mac(:hmac, :sha256, secret, scope <> body)
     binary_part(full, 0, @mac_size)
   end
 
@@ -168,8 +189,9 @@ defmodule Challengex.Receipt do
 
   defp decode_body(_), do: {:error, :invalid_receipt}
 
-  defp verify_mac(receipt, received_mac, secrets) do
-    expected_macs = Enum.map(secrets, &compute_mac(&1, receipt))
+  defp verify_mac(receipt, received_mac, secrets, scope) do
+    body = encode_body(receipt)
+    expected_macs = Enum.map(secrets, &compute_mac(&1, body, scope))
 
     if Enum.any?(expected_macs, fn expected ->
          byte_size(expected) == byte_size(received_mac) and

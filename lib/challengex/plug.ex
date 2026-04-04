@@ -27,10 +27,15 @@ defmodule Challengex.Plug do
     * `:k` — Number of valid solutions required (default: `1`).
     * `:ttl` — Challenge lifetime in seconds (default: `60`).
     * `:receipt_ttl` — Receipt lifetime in seconds (default: `300`).
-    * `:cookie_name` — Cookie name for the receipt (default: `"pow_receipt"`).
+    * `:cookie_name` — Cookie name for the receipt (default: `"pow_receipt"`, or
+      `"pow_receipt_<scope>"` when `:scope` is set and `:cookie_name` is not).
     * `:cookie_secure` — Set the `Secure` flag on the cookie (default: `false`).
     * `:cookie_http_only` — Set the `HttpOnly` flag on the cookie (default: `true`).
     * `:cookie_same_site` — `SameSite` attribute: `"Lax"`, `"Strict"`, or `"None"` (default: `"Lax"`).
+    * `:scope` — Binary string that scopes the receipt HMAC and (unless `:cookie_name`
+      is set explicitly) the cookie name. Use distinct scopes whenever two plug
+      instances protect different gates in the same application so that a receipt
+      from one gate cannot satisfy the other. Defaults to `""` (no scope).
 
   ## `conn.assigns.pow_receipt`
 
