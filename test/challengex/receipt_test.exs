@@ -77,4 +77,30 @@ defmodule Challengex.ReceiptTest do
     r2 = Receipt.issue(10, 1)
     refute r1.token_nonce == r2.token_nonce
   end
+
+  # ── scope ───────────────────────────────────────────────────────────────────
+
+  test "scoped encode/verify round-trip succeeds with matching scope" do
+    receipt = Receipt.issue(20, 1)
+    b64 = Receipt.encode_base64(receipt, @secret, "bot")
+    assert {:ok, _} = Receipt.verify_base64(b64, [@secret], "bot")
+  end
+
+  test "receipt signed with one scope is rejected by a different scope" do
+    receipt = Receipt.issue(20, 1)
+    b64 = Receipt.encode_base64(receipt, @secret, "bot")
+    assert {:error, :bad_mac} = Receipt.verify_base64(b64, [@secret], "abuse")
+  end
+
+  test "scoped receipt is rejected by unscoped verifier" do
+    receipt = Receipt.issue(20, 1)
+    b64 = Receipt.encode_base64(receipt, @secret, "bot")
+    assert {:error, :bad_mac} = Receipt.verify_base64(b64, [@secret])
+  end
+
+  test "unscoped receipt is rejected by scoped verifier" do
+    receipt = Receipt.issue(20, 1)
+    b64 = Receipt.encode_base64(receipt, @secret)
+    assert {:error, :bad_mac} = Receipt.verify_base64(b64, [@secret], "bot")
+  end
 end

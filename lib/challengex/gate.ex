@@ -26,13 +26,18 @@ defmodule Challengex.Gate do
           raise ArgumentError, "Challengex.Plug requires :secret or :secrets option"
       end
 
+    scope = Keyword.get(opts, :scope, "")
+
+    default_cookie_name = if scope == "", do: "pow_receipt", else: "pow_receipt_#{scope}"
+
     %{
       secrets: secrets,
       difficulty: difficulty,
+      scope: scope,
       k: validate_positive_integer(Keyword.get(opts, :k, 1), :k),
       ttl: validate_positive_integer(Keyword.get(opts, :ttl, 60), :ttl),
       receipt_ttl: validate_positive_integer(Keyword.get(opts, :receipt_ttl, 300), :receipt_ttl),
-      cookie_name: Keyword.get(opts, :cookie_name, "pow_receipt"),
+      cookie_name: Keyword.get(opts, :cookie_name, default_cookie_name),
       cookie_secure: Keyword.get(opts, :cookie_secure, false),
       cookie_http_only: Keyword.get(opts, :cookie_http_only, true),
       cookie_same_site: Keyword.get(opts, :cookie_same_site, "Lax")
@@ -62,7 +67,7 @@ defmodule Challengex.Gate do
   end
 
   defp verify_receipt(conn, receipt_b64, config) do
-    case Receipt.verify_base64(receipt_b64, config.secrets) do
+    case Receipt.verify_base64(receipt_b64, config.secrets, config.scope) do
       {:ok, receipt} ->
         {:ok, Plug.Conn.assign(conn, :pow_receipt, receipt)}
 
@@ -79,7 +84,7 @@ defmodule Challengex.Gate do
         receipt =
           Receipt.issue(challenge.puzzle.difficulty, challenge.puzzle.k, ttl: config.receipt_ttl)
 
-        receipt_b64 = Receipt.encode_base64(receipt, hd(config.secrets))
+        receipt_b64 = Receipt.encode_base64(receipt, hd(config.secrets), config.scope)
 
         {:ok,
          conn
